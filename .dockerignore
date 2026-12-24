@@ -14,6 +14,7 @@
 !crates/wordle-lexicon/data/words.txt
 !scripts/
 !scripts/build-web.sh
+!scripts/install-bindgen.sh
 !web/
 !web/*.html
 !web/*.css

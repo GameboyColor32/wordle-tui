@@ -16,6 +16,8 @@ pub async fn play(service: &Service) -> Result<()> {
     );
     let player = Player::local();
     let mut app = App::new(service.update(player, None).await?.view);
+    // In a monochrome terminal the +, ~, - marks carry the same information.
+    app.settings.contrast = crossterm::style::Colored::ansi_color_disabled();
     let mut terminal = ratatui::try_init()?;
     let result = run(&mut terminal, &mut app, service, player).await;
     ratatui::try_restore()?;

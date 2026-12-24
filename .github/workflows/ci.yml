@@ -1,0 +1,78 @@
+name: Check Quackword
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quackword-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  game:
+    name: Rust, terminals and browsers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pinned toolchain and workspace
+        run: |
+          rustup show active-toolchain
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p wordle-web -- -D warnings
+          cargo test --locked --workspace
+          cargo build --locked -p wordle-play
+      - name: Exercise local and OpenSSH terminals
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/py" --require-hashes --only-binary=:all: -r tests/requirements.txt
+          export PYTHONPATH="$RUNNER_TEMP/py"
+          python3 tests/terminal.py
+          python3 tests/ssh.py
+      - name: Build WebAssembly and run Chromium, Firefox and WebKit
+        run: |
+          scripts/install-bindgen.sh "$RUNNER_TEMP/tools"
+          PATH="$RUNNER_TEMP/tools:$PATH" scripts/build-web.sh
+          npm ci --ignore-scripts --prefix tests/browser
+          tests/browser/node_modules/.bin/playwright install --with-deps chromium firefox webkit
+          npm --prefix tests/browser test
+
+  containers:
+    name: Hardened runtime and Caddy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build release and check production configuration
+        run: |
+          docker compose -f docker-compose.prod.yml config --quiet
+          docker compose build web
+      - name: Verify isolation, saved games, SSH, TLS and the HTTP API
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/py" --require-hashes --only-binary=:all: -r tests/requirements.txt
+          export PYTHONPATH="$RUNNER_TEMP/py"
+          python3 tests/containers.py
+          python3 tests/edge.py
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm --prefix tests/browser audit
+      - run: cargo install cargo-audit --version '=0.23.0' --locked
+      - run: cargo audit --deny warnings

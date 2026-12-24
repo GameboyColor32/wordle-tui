@@ -23,6 +23,9 @@ pub async fn serve(
     address: SocketAddr,
     max_sessions: usize,
 ) -> Result<()> {
+    // NO_COLOR in the daemon's environment concerns its own terminal.
+    // Remote players each get the full palette and their own display settings.
+    crossterm::style::force_color_output(true);
     let key = host::load(data)?;
     let mut config = server::Config::default();
     config.methods = MethodSet::from(&[MethodKind::PublicKey][..]);

@@ -51,9 +51,13 @@ def main():
                     ]:
                         result = subprocess.run(cmd + args, input="", text=True, capture_output=True, timeout=7)
                         assert result.returncode != 0 and message in result.stderr, result.stderr
+                    exercise(cmd + ["-tt", host], env, resume=True, shutdown=proc.terminate)
+                    assert proc.wait(timeout=8) == 0
+                    print("SSH request restrictions, resize and graceful shutdown verified")
             finally:
-                proc.terminate()
-                proc.wait(timeout=5)
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=8)
 
 
 if __name__ == "__main__":
