@@ -6,7 +6,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
-use wordle_play::{local, service::Service, ssh};
+use wordle_play::{local, service::Service, ssh, web};
 
 fn data_path() -> Result<PathBuf> {
     env::var_os("WORDLE_DATA_DIR")
@@ -73,8 +73,8 @@ async fn main() -> Result<()> {
             println!("{}", ssh::public_key(&data_path()?)?);
             return Ok(());
         }
-        "play" | "ssh" => (),
-        _ => bail!("usage: wordle-play [play|ssh|host-key|check-ssh]"),
+        "play" | "ssh" | "web" => (),
+        _ => bail!("usage: wordle-play [play|ssh|web|host-key|check-ssh|check-web]"),
     }
     let data = data_path()?;
     let puzzles = env::var_os("WORDLE_PUZZLE_DIR")
@@ -84,6 +84,22 @@ async fn main() -> Result<()> {
     let service = Arc::new(Service::open(&data, &puzzles, offline)?);
     if command == "play" {
         return local::play(&service).await;
+    }
+    if command == "web" {
+        let bind = address("127.0.0.1:8080")?;
+        let root = env::var_os("WORDLE_WEB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("web"));
+        let origin = env::var("WORDLE_ORIGIN")
+            .unwrap_or_else(|_| format!("http://localhost:{}", bind.port()));
+        let ssh_port: u16 = env::var("WORDLE_SSH_PORT")
+            .unwrap_or_else(|_| "2222".into())
+            .parse()?;
+        ensure!(ssh_port > 0, "WORDLE_SSH_PORT must be positive");
+        return tokio::select! {
+            result = web::serve(service, bind, &root, &origin, ssh_port) => result,
+            result = stop() => result,
+        };
     }
     let sessions: usize = env::var("WORDLE_MAX_SESSIONS")
         .unwrap_or_else(|_| "24".into())

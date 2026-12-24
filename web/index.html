@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10151f">
+  <meta name="description" content="One five-letter word a day. Six guesses. Play Quackword in your browser or over SSH.">
+  <title>Quackword · Daily word puzzle</title>
+  <link rel="icon" href="/duck.svg">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="modulepreload" href="/pkg/wordle_web.js">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="help-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2.4-3 2.5-3 4.5M12 17v.1"/>
+    </symbol>
+    <symbol id="stats-icon" viewBox="0 0 24 24">
+      <rect x="3" y="11" width="6" height="10" rx="1"/><rect x="9" y="3" width="6" height="18" rx="1"/><rect x="15" y="7" width="6" height="14" rx="1"/>
+    </symbol>
+    <symbol id="settings-icon" viewBox="0 0 24 24">
+      <path d="m9 4 .8-2h4.4l.8 2 2 1.2 2.2-.3 2.2 3.8-1.6 1.8v3l1.6 1.8-2.2 3.8-2.2-.3-2 1.2-.8 2H9.8L9 20l-2-1.2-2.2.3-2.2-3.8 1.6-1.8v-3L2.6 8.7l2.2-3.8 2.2.3Z"/><circle cx="12" cy="12" r="3.3"/>
+    </symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5V3H4v13h1"/>
+    </symbol>
+    <symbol id="terminal-icon" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8"/></symbol>
+    <symbol id="delete-icon" viewBox="0 0 24 24"><path d="M9 5h12v14H9l-7-7zM11 9l6 6m-6 0 6-6"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
+  <header>
+    <div class="topbar">
+      <h1><img src="/duck.svg" width="44" height="38" alt=""><span class="sr-only">Quackword</span>
+        <svg viewBox="0 0 70 10" shape-rendering="crispEdges" aria-hidden="true">
+          <path fill-rule="evenodd" d="M1 0h4v1h1v5H5v1h1v2H4V8H1V7H0V1h1zm1 2v4h2V2z"/>
+          <path d="M7 0h2v6h2V0h2v7h-1v1H8V7H7z"/>
+          <path fill-rule="evenodd" d="M15 0h4v1h1v7h-2V5h-2v3h-2V1h1zm1 2v2h2V2z"/>
+          <path d="M22 0h4v2h-3v4h3v2h-4V7h-1V1h1zM27 0h2v3h1V2h1V0h2v3h-1v2h1v3h-2V6h-1V5h-1v3h-2z"/>
+          <path d="M34 0h2v5h1V3h2v2h1V0h2v7h-1v1h-2V6h-2v2h-2V7h-1z"/>
+          <path fill-rule="evenodd" d="M44 0h4v1h1v6h-1v1h-4V7h-1V1h1zm1 2v4h2V2zM50 0h5v1h1v3h-1v1h1v3h-2V6h-1V5h-1v3h-2zm2 2v2h2V2zM57 0h5v1h1v6h-1v1h-5zm2 2v4h2V2z"/>
+          <path fill="#75e6b1" d="M65 7h5v2h-5z"/>
+        </svg>
+      </h1>
+      <nav aria-label="Game controls">
+        <button class="icon" data-key="Help" aria-label="How to play" title="How to play (?)"><svg aria-hidden="true"><use href="#help-icon"/></svg></button>
+        <button class="icon" data-key="Stats" aria-label="Statistics" title="Statistics"><svg aria-hidden="true"><use href="#stats-icon"/></svg></button>
+        <button class="icon" data-key="Settings" aria-label="Settings" title="Settings (/)"><svg aria-hidden="true"><use href="#settings-icon"/></svg></button>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="meta"><span id="number">Daily puzzle</span><span class="dot" aria-hidden="true"></span><time id="day"></time></div>
+    <section id="board" aria-label="Guess board" role="grid" aria-rowcount="6" aria-colcount="5"></section>
+    <div id="status">
+      <span id="message" role="status">Loading…</span>
+      <button id="retry" hidden>Try again</button>
+      <button id="share" hidden><svg aria-hidden="true"><use href="#copy-icon"/></svg> Share</button>
+    </div>
+    <div id="keyboard" role="group" aria-label="On-screen keyboard"></div>
+    <div class="sr-only" aria-live="polite" id="feedback"></div>
+    <noscript>Enable JavaScript and WebAssembly to play, or use SSH in your terminal.</noscript>
+  </main>
+  <footer>
+    <button id="ssh" title="Copy SSH command" aria-label="Copy SSH command" hidden>
+      <svg aria-hidden="true"><use href="#terminal-icon"/></svg><code id="command"></code><svg aria-hidden="true"><use href="#copy-icon"/></svg>
+    </button>
+  </footer>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="dialog-head">
+      <h2 id="modal-title"></h2>
+      <button class="icon" data-key="Escape" aria-label="Close"><svg aria-hidden="true"><use href="#close-icon"/></svg></button>
+    </div>
+    <section id="help" hidden>
+      <p>Find the five-letter word in six guesses. Enter a word and press <strong>Enter</strong> to check it.</p>
+      <ul class="examples">
+        <li><b class="sample" data-mark="correct">A</b>Right letter, right spot.</li>
+        <li><b class="sample" data-mark="present">B</b>Right letter, wrong spot.</li>
+        <li><b class="sample" data-mark="absent">C</b>No more of this letter.</li>
+      </ul>
+      <p>Each copy of a letter counts once. Exact matches come first.</p>
+      <p class="muted">A new puzzle arrives at midnight UTC.</p>
+    </section>
+    <section id="stats" hidden>
+      <dl>
+        <div><dt>Played</dt><dd id="played"></dd></div>
+        <div><dt>Win %</dt><dd id="wins"></dd></div>
+        <div><dt>Streak</dt><dd id="streak"></dd></div>
+        <div><dt>Best</dt><dd id="best"></dd></div>
+      </dl>
+      <h3>Guess distribution</h3>
+      <ol id="distribution"></ol>
+      <p class="muted">Stats follow this browser. Your SSH key has a separate record.</p>
+    </section>
+    <section id="settings" hidden>
+      <button role="switch" aria-checked="false" id="contrast" data-key="1"><span>High contrast<small>Blue, orange and letter hints</small></span><i></i></button>
+      <button role="switch" aria-checked="false" id="motion" data-key="2"><span>Reduce motion<small>Skip flips and shakes</small></span><i></i></button>
+      <p class="muted">This browser uses a private cookie to remember your game.</p>
+    </section>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <template id="delete"><svg aria-hidden="true"><use href="#delete-icon"/></svg></template>
+</body>
+</html>

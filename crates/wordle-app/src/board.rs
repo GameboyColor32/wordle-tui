@@ -24,8 +24,8 @@ pub mod theme {
 
     pub fn mark(state: LetterState, contrast: bool) -> Color {
         match (state, contrast) {
-            (LetterState::Correct, false) => Rgb(38, 132, 89),
-            (LetterState::Present, false) => Rgb(170, 123, 30),
+            (LetterState::Correct, false) => Rgb(36, 124, 82),
+            (LetterState::Present, false) => Rgb(148, 103, 17),
             (LetterState::Correct, true) => Rgb(22, 105, 181),
             (LetterState::Present, true) => Rgb(188, 78, 20),
             (LetterState::Absent, _) => Rgb(63, 73, 89),
