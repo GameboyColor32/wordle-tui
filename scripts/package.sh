@@ -23,9 +23,11 @@ mkdir -p "$source_dir" "$dist/deploy"
 echo "Building $image from $commit"
 git archive --format=tar --output="$stage/source.tar" "$commit"
 (umask 022; tar -xf "$stage/source.tar" -C "$source_dir")
-docker buildx build --platform "linux/$arch" --tag "$image" \
-    --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}" \
-    --output "type=docker,dest=$dist/image.tar" "$source_dir"
+# A classic Docker image store supports loading a single-platform image
+# even when the builder cannot export a Docker tar directly to a file.
+docker buildx build --platform "linux/$arch" --tag "$image" --load \
+    --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}" "$source_dir"
+docker image save --output "$dist/image.tar" "$image"
 cp "$source_dir/docker-compose.prod.yml" "$dist/"
 cp "$source_dir/deploy/runtime.yml" "$source_dir/deploy/wordle.caddy" "$dist/deploy/"
 printf 'WORDLE_IMAGE=%s\n' "$image" > "$dist/release.env"
