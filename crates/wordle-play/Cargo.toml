@@ -4,11 +4,33 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
-chrono = "0.4.45"
-tokio = { version = "1", features = ["macros", "rt"] }
-
-wordle-daily.workspace = true
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+time.workspace = true
+crossterm = "0.29.0"
+directories = "6.0.0"
+getrandom = "0.4.4"
+hex = "0.4.3"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "service"] }
+ratatui = { workspace = true, features = ["crossterm_0_29"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-gcm", "key-ecdsa", "kex-mlkem"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "signal", "io-util"] }
+wordle-app.workspace = true
 wordle-core.workspace = true
+wordle-daily.workspace = true
 
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }

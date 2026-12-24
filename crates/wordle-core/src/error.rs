@@ -1,14 +1,11 @@
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, thiserror::Error, Eq, PartialEq)]
 pub enum CoreError {
-    #[error("word must contain exactly letters, but contains {actual}")]
-    InvalidWordLength { actual: usize },
-
-    #[error("word must contain only ASCII letters")]
+    #[error("Enter five letters")]
+    InvalidWordLength,
+    #[error("Use letters A to Z")]
     InvalidCharacter,
-
-    #[error("too many guesses")]
-    NoMoreGuesses,
-
-    #[error("not a valid word")]
+    #[error("Today's game is over")]
+    Finished,
+    #[error("Not in the word list")]
     InvalidWord,
 }

@@ -1,30 +1,29 @@
-use std::sync::Arc;
+use anyhow::{Context, Result, bail};
+use directories::ProjectDirs;
+use std::{env, path::PathBuf};
+use wordle_play::{local, service::Service};
 
-use chrono::Local;
-
-use wordle_daily::Cache;
-use wordle_core::{Game, Puzzle, Word};
+fn data_path() -> Result<PathBuf> {
+    env::var_os("WORDLE_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            ProjectDirs::from("io", "quacklabs", "quackword")
+                .map(|dirs| dirs.data_local_dir().to_owned())
+        })
+        .context("set WORDLE_DATA_DIR to a writable directory")
+}
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let date = Local::now().date_naive();
-    let cache = Cache::new("./cache");
-
-    let record = cache.load(date).await?; // todo return errors
-    let puzzle = Arc::new(Puzzle::new(record.id, &record.solution)?);
-    let game = Game::new(puzzle);
-
-    let guess = game.validate_guess("apple");
-
-    let test_b = Word::new("alley").unwrap();
-    let test_a = Word::new("apple").unwrap();
-
-    let result = test_a.evaluate_agains(test_b);
-
-    println!("result a {:?}", result);
-    let result = test_b.evaluate_agains(test_a);
-
-    println!("result b {:?}", result);
-    // todo wrap game in app and run loop
-    Ok(())
+async fn main() -> Result<()> {
+    let command = env::args().nth(1).unwrap_or_else(|| "play".into());
+    let data = data_path()?;
+    let puzzles = env::var_os("WORDLE_PUZZLE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data.join("puzzles"));
+    let offline = matches!(env::var("WORDLE_OFFLINE").as_deref(), Ok("1" | "true"));
+    let service = Service::open(&data, &puzzles, offline)?;
+    match command.as_str() {
+        "play" => local::play(&service).await,
+        _ => bail!("usage: wordle-play [play]"),
+    }
 }

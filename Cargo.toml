@@ -3,16 +3,37 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.96.1"
+rust-version = "1.101.0"
 authors = ["Vindevogel Victor <victor@quacklabs.io>"]
 repository = "https://github.com/GameboyColor32/wordle-tui"
 license = "MIT"
 
-[workspace.dependencies]
-thiserror = "2.0.20"
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
+[workspace.dependencies]
+time = { version = "0.3.55", features = ["macros"] }
+ratatui = { version = "0.30.2", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["fs", "rt", "sync", "macros", "time"] }
+
+wordle-app = { path = "crates/wordle-app" }
 wordle-daily = { path = "crates/wordle-daily" }
 wordle-core = { path = "crates/wordle-core" }
 wordle-lexicon = { path = "crates/wordle-lexicon" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"

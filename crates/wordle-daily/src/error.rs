@@ -1,11 +1,13 @@
 #[derive(Debug, thiserror::Error)]
 pub enum DailyError {
-    #[error("failed to fetch puzzle")]
-    Request(#[from] reqwest::Error),
-
-    #[error("failed to access puzzle cache")]
+    #[error("could not access puzzle cache")]
     Io(#[from] std::io::Error),
-
-    #[error("failed to serialize puzzle")]
-    Json(#[from] serde_json::Error)
+    #[error("invalid puzzle data")]
+    Json(#[from] serde_json::Error),
+    #[error("invalid daily solution")]
+    InvalidWord(#[from] wordle_core::CoreError),
+    #[error("cache worker did not complete")]
+    Worker(#[from] tokio::task::JoinError),
+    #[error("puzzle cache busy")]
+    Busy,
 }

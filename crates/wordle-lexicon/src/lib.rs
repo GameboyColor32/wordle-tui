@@ -1,48 +1,20 @@
-use std::{
-    collections::HashSet,
-    sync::LazyLock,
-};
+//! The sorted dictionary is memory-mapped as part of the executable.
+//! No startup allocation, hash table, or per-guess case conversion.
+const WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
-const WORDS: &str = include_str!("../data/words.txt");
-
-static WORDLE: LazyLock<Lexicon> = LazyLock::new(|| Lexicon::from_embedded(WORDS));
-
-pub struct Lexicon {
-    words: Vec<&'static str>,
-    lookup: HashSet<&'static str>,
+pub fn contains(uppercase: &[u8; 5]) -> bool {
+    WORDS.as_chunks::<5>().0.binary_search(uppercase).is_ok()
 }
 
-impl Lexicon {
-    fn from_embedded(source: &'static str) -> Self {
-        let words: Vec<_> = source
-            .lines()
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-            .collect();
-        let lookup = words.iter().copied().collect();
-
-        Self { words, lookup }
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_entries_are_searchable() {
+        for word in include_str!("../data/words.txt").lines() {
+            assert!(super::contains(
+                word.to_ascii_uppercase().as_bytes().try_into().unwrap()
+            ));
+        }
+        assert!(!super::contains(b"ZZZZZ"));
     }
-
-    pub fn contains(&self, word: &str) -> bool {
-        let normalized = word.to_ascii_lowercase();
-
-        self.lookup.contains(normalized.as_str())
-    }
-
-    pub fn get(&self, index: usize) -> Option<&'static str> {
-        self.words.get(index).copied()
-    }
-
-    pub fn len(&self) -> usize {
-        self.words.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.words.is_empty()
-    }
-}
-
-pub fn wordle() -> &'static Lexicon {
-    &WORDLE
 }

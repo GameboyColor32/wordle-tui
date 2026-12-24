@@ -1,92 +1,152 @@
+use crate::CoreError;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
-use crate::error::CoreError;
+pub const WORD_LENGTH: usize = 5;
 
-const WORD_LENGTH: usize = 5;
-
-#[derive(Debug, Eq, Copy, Clone, PartialEq)]
+// Ordering encodes the strongest evidence available for an on-screen key.
+#[derive(Debug, Ord, PartialOrd, Eq, Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LetterState {
-    Correct,
-    Present,
     Absent,
+    Present,
+    Correct,
 }
 
-#[derive(Debug, Eq, Copy, Clone, PartialEq)]
-pub struct LetterResult {
-    pub letter: char,
-    pub state: LetterState,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct Word {
-    letters: [u8; WORD_LENGTH]
-}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Word([u8; WORD_LENGTH]);
 
 impl Word {
     pub fn new(word: &str) -> Result<Self, CoreError> {
-        word.try_into()
-    }
-
-    pub fn evaluate_agains(&self, solution: Self) -> [LetterResult; WORD_LENGTH] {
-        let mut states = [LetterState::Absent; WORD_LENGTH];
-        let mut remaining = [0_u8; 26];
-
-        for index in 0..WORD_LENGTH {
-            if self.letters[index] == solution.letters[index] {
-                states[index] = LetterState::Correct;
-            } else {
-                remaining[letter_index(solution.letters[index])] += 1;
-            }
-        }
-
-        for index in 0..WORD_LENGTH {
-            if states[index] == LetterState::Correct {
-                continue;
-            }
-
-            let letter = letter_index(self.letters[index]);
-
-            if remaining[letter] > 0 {
-                states[index] = LetterState::Present;
-                remaining[letter] -= 1;
-            }
-        }
-
-        std::array::from_fn(|index| LetterResult {
-            letter: self.letters[index] as char,
-            state: states[index],
-        })
-    }
-}
-
-impl TryFrom<&str> for Word {
-    type Error = CoreError;
-
-    fn try_from(word: &str) -> Result<Self, Self::Error> {
-        if word.len() != WORD_LENGTH {
-            return Err(CoreError::InvalidWordLength { actual: word.chars().count() });
-        }
         if !word.bytes().all(|byte| byte.is_ascii_alphabetic()) {
             return Err(CoreError::InvalidCharacter);
         }
+        let mut bytes: [u8; WORD_LENGTH] = word
+            .as_bytes()
+            .try_into()
+            .map_err(|_| CoreError::InvalidWordLength)?;
+        bytes.make_ascii_uppercase();
+        Ok(Self(bytes))
+    }
 
-        let mut letters = [0; WORD_LENGTH];
-        for (destination, letter) in letters.iter_mut().zip(word.bytes()) {
-            *destination = letter.to_ascii_uppercase();
+    pub fn checked(word: &str) -> Result<Self, CoreError> {
+        let word = Self::new(word)?;
+        wordle_lexicon::contains(&word.0)
+            .then_some(word)
+            .ok_or(CoreError::InvalidWord)
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("Word contains validated ASCII")
+    }
+
+    pub fn evaluate_against(self, solution: Self) -> [LetterState; WORD_LENGTH] {
+        let mut states = [LetterState::Absent; WORD_LENGTH];
+        let mut remaining = [0_u8; 26];
+        // Consume exact matches before assigning any misplaced letters.
+        for ((state, guess), answer) in states.iter_mut().zip(self.0).zip(solution.0) {
+            if guess == answer {
+                *state = LetterState::Correct;
+            } else {
+                remaining[usize::from(answer - b'A')] += 1;
+            }
         }
-        Ok(Self { letters })
+        for (state, guess) in states.iter_mut().zip(self.0) {
+            let count = &mut remaining[usize::from(guess - b'A')];
+            if *state != LetterState::Correct && *count > 0 {
+                *state = LetterState::Present;
+                *count -= 1;
+            }
+        }
+        states
+    }
+}
+
+impl TryFrom<String> for Word {
+    type Error = CoreError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(&value)
+    }
+}
+
+impl From<Word> for String {
+    fn from(word: Word) -> String {
+        word.as_str().to_owned()
     }
 }
 
 impl fmt::Display for Word {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let word = std::str::from_utf8(&self.letters).expect("Word should always contain ASCII letters");
-
-        f.write_str(word)
+        f.write_str(self.as_str())
     }
 }
 
-fn letter_index(letter: u8) -> usize {
-    usize::from(letter - b'A')
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use LetterState::*;
 
+    #[test]
+    fn checked_input_and_deserialization_preserve_invariants() {
+        assert_eq!(Word::checked("aPpLe").unwrap().as_str(), "APPLE");
+        assert_eq!(Word::checked("éclat"), Err(CoreError::InvalidCharacter));
+        assert_eq!(Word::checked("hello!"), Err(CoreError::InvalidCharacter));
+        assert_eq!(Word::checked("too"), Err(CoreError::InvalidWordLength));
+        assert_eq!(Word::checked("zzzzz"), Err(CoreError::InvalidWord));
+        assert!(serde_json::from_str::<Word>(r#""a!bc3""#).is_err());
+    }
+
+    #[test]
+    fn duplicates_use_only_the_remaining_letters() {
+        let score = |a, b| {
+            Word::new(a)
+                .unwrap()
+                .evaluate_against(Word::new(b).unwrap())
+        };
+        assert_eq!(
+            score("alley", "apple"),
+            [Correct, Present, Absent, Present, Absent]
+        );
+        assert_eq!(
+            score("speed", "creep"),
+            [Absent, Present, Correct, Correct, Absent]
+        );
+        assert_eq!(
+            score("eeeee", "geese"),
+            [Absent, Correct, Correct, Absent, Correct]
+        );
+    }
+
+    #[test]
+    fn all_repetition_patterns_match_counting_rule() {
+        // Each new symbol represents the next distinct letter across both words.
+        fn visit(pair: &mut [u8; 10], at: usize, next: u8) -> usize {
+            if at < pair.len() {
+                return (b'A'..=next)
+                    .map(|c| {
+                        pair[at] = c;
+                        visit(pair, at + 1, next.max(c + 1))
+                    })
+                    .sum();
+            }
+            let (a, b) = pair.split_at(5);
+            let parse = |s: &[u8]| Word::new(std::str::from_utf8(s).unwrap()).unwrap();
+            let marks = parse(a).evaluate_against(parse(b));
+            for (i, &ch) in a.iter().enumerate() {
+                let available = (0..5).filter(|&j| b[j] == ch && a[j] != ch).count();
+                let rank = (0..i).filter(|&j| a[j] == ch && b[j] != ch).count();
+                let expected = if b[i] == ch {
+                    Correct
+                } else if rank < available {
+                    Present
+                } else {
+                    Absent
+                };
+                assert_eq!(marks[i], expected);
+            }
+            1
+        }
+        assert_eq!(visit(&mut [0; 10], 0, b'A'), 115_975);
+    }
+}
