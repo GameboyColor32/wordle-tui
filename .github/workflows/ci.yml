@@ -63,7 +63,11 @@ jobs:
           python3 -m pip install --target "$RUNNER_TEMP/py" --require-hashes --only-binary=:all: -r tests/requirements.txt
           export PYTHONPATH="$RUNNER_TEMP/py"
           python3 tests/containers.py
-          python3 tests/edge.py
+          scripts/package.sh amd64
+          name="quackword-$(git rev-parse --short=12 HEAD)-linux-amd64"
+          (cd target/releases && sha256sum -c "$name.sha256")
+          tar -xzf "target/releases/$name.tar.gz" -C "$RUNNER_TEMP"
+          WORDLE_BUNDLE="$RUNNER_TEMP/$name" python3 tests/edge.py
 
   audit:
     name: Dependency audit

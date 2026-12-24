@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
     # Keep this distinct from the host's administrative SSH port.
     ports:
-      - "${WORDLE_SSH_BIND:-0.0.0.0}:${WORDLE_SSH_PORT:-2222}:2222/tcp"
+      - "${WORDLE_SSH_BIND:-127.0.0.1}:${WORDLE_SSH_PORT:-2222}:2222/tcp"
     networks: [terminal]
 
 networks:

@@ -55,8 +55,8 @@ def main():
         root = Path(work)
         known = root / "known_hosts"
         keys = [root / f"player-{i}" for i in range(3)]
-        for key in keys:
-            run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+        for key, algorithm in zip(keys, ("ed25519", "ecdsa", "ed25519"), strict=True):
+            run("ssh-keygen", "-q", "-t", algorithm, "-N", "", "-f", str(key))
         day = datetime.datetime.now(datetime.UTC).date().isoformat()
         file = root / f"{day}.json"
         file.write_text(json.dumps({"date": day, "offline": True, "solution": "apple"}))
@@ -78,8 +78,13 @@ def main():
                 assert {m["Destination"] for m in details["Mounts"]} == {"/data", "/puzzles"}
                 assert details["State"]["Health"]["Status"] == "healthy"
             run("docker", "cp", str(file), ids[0] + ":/puzzles/" + file.name)
+            interactive = ["docker", "compose", "-f", "compose.yaml", "-p", name,
+                           "run", "--rm", "--no-deps", "play"]
+            exercise(interactive, env)
+            exercise(interactive, env, resume=True)
             public = dc("exec", "-T", "ssh", "/wordle-play", "host-key", capture=True)
             known.write_text(f"[127.0.0.1]:{ssh_port} {public}")
+
             def client(key):
                 return ["ssh", "-F", "/dev/null", "-tt", "-p", ssh_port, "-i", str(key),
                         "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",

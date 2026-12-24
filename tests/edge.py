@@ -22,23 +22,35 @@ def main():
     host = "wordle.quacklabs.io"
     env = dict(os.environ, WORDLE_OFFLINE="1", WORDLE_DOMAIN=host, WORDLE_SSH_PORT=port(),
                WORDLE_EDGE_NETWORK=network, WORDLE_SSH_BIND="127.0.0.1")
-    compose = ["docker", "compose", "-f", "docker-compose.prod.yml", "-p", name]
+    project = Path(os.environ.get("WORDLE_BUNDLE", ".")).resolve()
+    compose = ["docker", "compose", "-f", project / "docker-compose.prod.yml", "-p", name]
+    if "WORDLE_BUNDLE" in os.environ:
+        # Match the documented off-host build and installation procedure.
+        env.pop("WORDLE_IMAGE", None)
+        run("docker", "image", "load", "-i", project / "image.tar")
+        compose += ["--env-file", project / ".env.example", "--env-file", project / "release.env"]
+        cfg = json.loads(run(*compose, "config", "--format", "json", env=env, capture=True))
+        image = (project / "release.env").read_text().strip().split("=", 1)[1]
+        assert {v["image"] for v in cfg["services"].values()} == {image}
     tls_port = port()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         path = root / "Caddyfile"
+        site = project / "deploy/wordle.caddy"
         path.write_text("""{
     admin off
     local_certs
     skip_install_trust
     auto_https disable_redirects
 }
-""" + Path("deploy/wordle.caddy").read_text())
+import conf.d/*.caddy
+""")
         run("docker", "network", "create", network)
         try:
             run(*compose, "up", "--detach", "--no-build", "--wait", "--wait-timeout", "45", env=env)
             run("docker", "run", "--detach", "--name", name, "--network", network,
                 "--publish", f"127.0.0.1:{tls_port}:443", "--volume", f"{path}:/etc/caddy/Caddyfile:ro",
+                "--volume", f"{site}:/etc/caddy/conf.d/wordle.caddy:ro",
                 "caddy:2-alpine")
             ca = root / "local-ca.crt"
             for _ in range(50):
