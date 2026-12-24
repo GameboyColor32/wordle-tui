@@ -20,7 +20,7 @@ import time
 import pyte
 
 
-def exercise(command, env):
+def exercise(command, env, resume=False):
     master, slave = pty.openpty()
     screen = pyte.Screen(80, 24)
     stream = pyte.ByteStream(screen)
@@ -49,24 +49,31 @@ def exercise(command, env):
         raise AssertionError(f"Missing {needle!r}\n" + '\n'.join(screen.display))
 
     try:
-        expect("Guess 1 of 6", 12)
-        send(b"qq\r")
-        expect("Enter five letters")
-        send(b"\x7f\x7fzzzzz\r")
-        expect("Not in the word list")
-        send(b"\x7f" * 5 + b"alley\r")
-        expect("Guess 2 of 6")
-        print('\n'.join(screen.display))
-        send(b"apple\r")
-        expect("Solved in 2/6")
-        send(b"\t")
-        expect("STATISTICS")
-        expect("100")
-        send(b"\r")
-        expect("Solved in 2/6")
-        send(b"?")
-        expect("HOW TO PLAY")
-        send(b"\x03")
+        if resume:
+            expect("Solved in 2/6", 12)
+            send(b"\t")
+            expect("STATISTICS")
+            expect("100")
+            send(b"\x03")
+        else:
+            expect("Guess 1 of 6", 12)
+            send(b"qq\r")
+            expect("Enter five letters")
+            send(b"\x7f\x7fzzzzz\r")
+            expect("Not in the word list")
+            send(b"\x7f" * 5 + b"alley\r")
+            expect("Guess 2 of 6")
+            print('\n'.join(screen.display))
+            send(b"apple\r")
+            expect("Solved in 2/6")
+            send(b"\t")
+            expect("STATISTICS")
+            expect("100")
+            send(b"\r")
+            expect("Solved in 2/6")
+            send(b"?")
+            expect("HOW TO PLAY")
+            send(b"\x03")
         # Drain the remaining repaint and terminal restore sequence before waiting.
         deadline = time.monotonic() + 4
         while proc.poll() is None and time.monotonic() < deadline:

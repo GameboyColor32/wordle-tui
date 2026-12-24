@@ -13,3 +13,5 @@
 *.pem
 *_ed25519*
 /node_modules/
+
+__pycache__/

@@ -1,7 +1,12 @@
-use anyhow::{Context, Result, bail};
+use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context, Result, bail, ensure};
 use directories::ProjectDirs;
-use std::{env, path::PathBuf};
-use wordle_play::{local, service::Service};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+use wordle_play::{local, service::Service, ssh};
 
 fn data_path() -> Result<PathBuf> {
     env::var_os("WORDLE_DATA_DIR")
@@ -13,17 +18,83 @@ fn data_path() -> Result<PathBuf> {
         .context("set WORDLE_DATA_DIR to a writable directory")
 }
 
+fn address(default: &str) -> Result<SocketAddr> {
+    env::var("WORDLE_BIND")
+        .unwrap_or_else(|_| default.into())
+        .parse()
+        .context("invalid WORDLE_BIND address")
+}
+
+async fn check(ssh: bool) -> Result<()> {
+    let addr = address(if ssh {
+        "127.0.0.1:2222"
+    } else {
+        "127.0.0.1:8080"
+    })?;
+    let mut socket = TcpStream::connect(("127.0.0.1", addr.port())).await?;
+    let expected = if ssh {
+        "SSH-2.0-"
+    } else {
+        socket
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await?;
+        "HTTP/1.1 200"
+    };
+    let mut buf = vec![0; expected.len()];
+    socket.read_exact(&mut buf).await?;
+    ensure!(buf == expected.as_bytes(), "unexpected service response");
+    Ok(())
+}
+
+async fn stop() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            _ = term.recv() => (),
+            result = tokio::signal::ctrl_c() => result?,
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let command = env::args().nth(1).unwrap_or_else(|| "play".into());
+    match command.as_str() {
+        "check-ssh" | "check-web" => {
+            return tokio::time::timeout(Duration::from_secs(3), check(command == "check-ssh"))
+                .await?;
+        }
+        "host-key" => {
+            println!("{}", ssh::public_key(&data_path()?)?);
+            return Ok(());
+        }
+        "play" | "ssh" => (),
+        _ => bail!("usage: wordle-play [play|ssh|host-key|check-ssh]"),
+    }
     let data = data_path()?;
     let puzzles = env::var_os("WORDLE_PUZZLE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data.join("puzzles"));
     let offline = matches!(env::var("WORDLE_OFFLINE").as_deref(), Ok("1" | "true"));
-    let service = Service::open(&data, &puzzles, offline)?;
-    match command.as_str() {
-        "play" => local::play(&service).await,
-        _ => bail!("usage: wordle-play [play]"),
+    let service = Arc::new(Service::open(&data, &puzzles, offline)?);
+    if command == "play" {
+        return local::play(&service).await;
+    }
+    let sessions: usize = env::var("WORDLE_MAX_SESSIONS")
+        .unwrap_or_else(|_| "24".into())
+        .parse()?;
+    ensure!(
+        (1..=128).contains(&sessions),
+        "WORDLE_MAX_SESSIONS must be 1..128"
+    );
+    let bind = address("127.0.0.1:2222")?;
+    tokio::select! {
+        result = ssh::serve(service, &data, bind, sessions) => result,
+        result = stop() => result,
     }
 }
