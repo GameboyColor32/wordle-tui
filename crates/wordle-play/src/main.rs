@@ -46,26 +46,23 @@ async fn check(ssh: bool) -> Result<()> {
     Ok(())
 }
 
-async fn stop() -> Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate())?;
-        tokio::select! {
-            _ = term.recv() => (),
-            result = tokio::signal::ctrl_c() => result?,
-        }
-    }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await?;
-    Ok(())
-}
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let command = env::args().nth(1).unwrap_or_else(|| "play".into());
     match command.as_str() {
+        "--version" | "-V" => {
+            println!("wordle-play {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        "--help" | "-h" => {
+            println!(
+                "Quackword - one daily puzzle, six guesses\n\nwordle-play [play|ssh|web|host-key|check-ssh|check-web|check-data]\n\nplay      Local Ratatui game (default)\nssh       Public-key game server on loopback port 2222\nweb       WebAssembly frontend on loopback port 8080\nhost-key  Print this server's public SSH host key"
+            );
+            return Ok(());
+        }
+        "check-data" => return Service::check(&data_path()?),
         "check-ssh" | "check-web" => {
+            Service::check(&data_path()?)?;
             return tokio::time::timeout(Duration::from_secs(3), check(command == "check-ssh"))
                 .await?;
         }
@@ -74,7 +71,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         "play" | "ssh" | "web" => (),
-        _ => bail!("usage: wordle-play [play|ssh|web|host-key|check-ssh|check-web]"),
+        _ => bail!("unknown command, see wordle-play --help"),
     }
     let data = data_path()?;
     let puzzles = env::var_os("WORDLE_PUZZLE_DIR")
@@ -96,10 +93,7 @@ async fn main() -> Result<()> {
             .unwrap_or_else(|_| "2222".into())
             .parse()?;
         ensure!(ssh_port > 0, "WORDLE_SSH_PORT must be positive");
-        return tokio::select! {
-            result = web::serve(service, bind, &root, &origin, ssh_port) => result,
-            result = stop() => result,
-        };
+        return web::serve(service, bind, &root, &origin, ssh_port).await;
     }
     let sessions: usize = env::var("WORDLE_MAX_SESSIONS")
         .unwrap_or_else(|_| "24".into())
@@ -109,8 +103,5 @@ async fn main() -> Result<()> {
         "WORDLE_MAX_SESSIONS must be 1..128"
     );
     let bind = address("127.0.0.1:2222")?;
-    tokio::select! {
-        result = ssh::serve(service, &data, bind, sessions) => result,
-        result = stop() => result,
-    }
+    ssh::serve(service, &data, bind, sessions).await
 }

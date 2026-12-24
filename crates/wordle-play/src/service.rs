@@ -50,15 +50,57 @@ pub struct Service {
     database: Arc<Mutex<Connection>>,
 }
 
+const DATABASE: &str = "players.sqlite3";
+
+pub(crate) fn until_midnight() -> Duration {
+    let now = OffsetDateTime::now_utc();
+    let tomorrow = now.date().next_day().expect("current date within calendar");
+    (tomorrow.midnight().assume_utc() - now).unsigned_abs()
+}
+
 impl Service {
+    /// A read-only probe. It must not create an empty store when a mount is missing.
+    pub fn check(data: &Path) -> Result<()> {
+        let path = data.canonicalize()?.join(DATABASE);
+        let db = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(1))?;
+        db.query_row("SELECT 1 FROM players LIMIT 1", [], |_| Ok(()))
+            .optional()?;
+        Ok(())
+    }
+
     pub fn open(data: &Path, puzzles: &Path, offline: bool) -> Result<Self> {
-        std::fs::create_dir_all(data)?;
-        let db = Connection::open(data.join("players.sqlite3")).context("open player database")?;
+        use rusqlite::{OpenFlags, config::DbConfig};
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(data)?;
+        let path = data.canonicalize()?.join(DATABASE);
+        let db = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .context("open player database")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         db.busy_timeout(Duration::from_secs(2))?;
         // One connection, short transactions, no daemon or persistent WAL.
         db.execute_batch(
             "
             PRAGMA trusted_schema = OFF;
+            PRAGMA temp_store = MEMORY;
             PRAGMA cache_size = -1024;
             PRAGMA synchronous = FULL;
             PRAGMA max_page_count = 16384;
@@ -188,6 +230,29 @@ mod tests {
             row,
             word: word.into(),
         })
+    }
+
+    #[test]
+    fn probe_does_not_create_the_database() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Service::check(dir.path()).is_err());
+        assert!(!dir.path().join(DATABASE).exists());
+        let _db = fixture(dir.path());
+        Service::check(dir.path()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                dir.path()
+                    .join(DATABASE)
+                    .metadata()
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
     }
 
     #[tokio::test]

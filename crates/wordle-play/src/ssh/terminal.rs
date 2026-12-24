@@ -14,7 +14,8 @@ use wordle_app::{Action, App, Screen};
 use super::input::Decoder;
 use crate::{
     limit::Budget,
-    service::{Player, Service},
+    listener,
+    service::{Player, Service, until_midnight},
 };
 
 const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H";
@@ -61,11 +62,24 @@ pub struct Console {
 }
 
 impl Console {
-    pub async fn run(mut self, service: Arc<Service>) -> Result<()> {
+    pub async fn run(
+        mut self,
+        service: Arc<Service>,
+        mut shutdown: listener::Shutdown,
+    ) -> Result<()> {
         timeout(WRITE_LIMIT, self.channel.data_bytes(ENTER)).await??;
-        let result = self.interact(&service).await;
+        let result = tokio::select! {
+            _ = shutdown.changed() => Ok(()),
+            _ = sleep(Duration::from_secs(3600)) => Ok(()),
+            result = self.interact(&service) => result,
+        };
         let _ = timeout(WRITE_LIMIT, async {
             self.channel.data_bytes(LEAVE).await?;
+            if result.is_err() {
+                self.channel
+                    .data_bytes(&b"Game unavailable. Please reconnect.\r\n"[..])
+                    .await?;
+            }
             self.channel.exit_status(u32::from(result.is_err())).await?;
             self.channel.eof().await?;
             self.channel.close().await
@@ -82,10 +96,12 @@ impl Console {
         let mut resizes = Budget::new(40, 15.0);
         let start = Instant::now();
         let mut last_input = start;
+        let mut rollover = start + until_midnight();
         let mut dirty = true;
         loop {
+            let was_active = app.next_frame().is_some();
             app.advance(start.elapsed().as_millis() as u64);
-            if dirty {
+            if dirty || (was_active && app.next_frame().is_none()) {
                 let frame = canvas.draw(&app)?;
                 if !frame.is_empty() {
                     timeout(WRITE_LIMIT, self.channel.data_bytes(frame)).await??;
@@ -95,6 +111,14 @@ impl Console {
             let frame = app.next_frame();
             let keys = tokio::select! {
                 _ = sleep_until(last_input + IDLE) => break,
+                _ = sleep_until(rollover) => {
+                    let settings = app.settings;
+                    app = App::new(service.update(self.player, None).await?.view);
+                    app.settings = settings;
+                    rollover = Instant::now() + until_midnight();
+                    dirty = true;
+                    continue;
+                }
                 _ = sleep(Duration::from_millis(frame.unwrap_or(0))), if frame.is_some() => {
                     dirty = true;
                     continue;

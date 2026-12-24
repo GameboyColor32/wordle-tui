@@ -1,0 +1,33 @@
+name: quackword
+services:
+  web:
+    extends: {file: deploy/runtime.yml, service: web}
+    build:
+      context: .
+      args:
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
+    restart: unless-stopped
+    environment:
+      WORDLE_ORIGIN: "https://${WORDLE_DOMAIN:-wordle.quacklabs.io}"
+    # HTTP is reachable through the VPS Caddy network only.
+    networks:
+      edge:
+        aliases: [wordle-web]
+  ssh:
+    extends: {file: deploy/runtime.yml, service: ssh}
+    restart: unless-stopped
+    # Keep this distinct from the host's administrative SSH port.
+    ports:
+      - "${WORDLE_SSH_BIND:-0.0.0.0}:${WORDLE_SSH_PORT:-2222}:2222/tcp"
+    networks: [terminal]
+
+networks:
+  edge:
+    external: true
+    name: ${WORDLE_EDGE_NETWORK:-edge}
+  terminal: {}
+
+volumes:
+  web-data: {}
+  ssh-data: {}
+  puzzles: {}

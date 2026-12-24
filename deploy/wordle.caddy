@@ -1,0 +1,5 @@
+# Copy to /srv/vps-infra/caddy/conf.d/wordle.caddy once DNS is ready.
+wordle.quacklabs.io {
+    encode zstd gzip
+    reverse_proxy wordle-web:8080
+}

@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use wordle_app::{Action, App, Key, Screen};
 
-use crate::service::{Player, Service};
+use crate::service::{Player, Service, until_midnight};
 
 pub async fn play(service: &Service) -> Result<()> {
     ensure!(
@@ -29,12 +29,21 @@ async fn run(
     player: Player,
 ) -> Result<()> {
     let start = Instant::now();
+    let mut rollover = start + until_midnight();
     loop {
+        if Instant::now() >= rollover {
+            let settings = app.settings;
+            *app = App::new(service.update(player, None).await?.view);
+            app.settings = settings;
+            rollover = Instant::now() + until_midnight();
+        }
         app.advance(start.elapsed().as_millis() as u64);
         terminal.draw(|frame| frame.render_widget(Screen(app), frame.area()))?;
-        if let Some(wait) = app.next_frame()
-            && !event::poll(Duration::from_millis(wait))?
-        {
+        let until_reset = rollover.saturating_duration_since(Instant::now());
+        let wait = app
+            .next_frame()
+            .map_or(until_reset, |ms| Duration::from_millis(ms).min(until_reset));
+        if !event::poll(wait)? {
             continue;
         }
         let Event::Key(event) = event::read()? else {

@@ -1,0 +1,108 @@
+"""Check a freshly built image using temporary loopback ports and named volumes.
+
+Run from the repo root. Set WORDLE_IMAGE to test a specific local image.
+Never attaches to a deployed project or the real edge network.
+"""
+import datetime
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import urllib.request
+
+from terminal import exercise
+
+
+def run(*args, env=None, capture=False, timeout=60):
+    return subprocess.run(args, check=True, env=env, text=True, timeout=timeout,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return str(sock.getsockname()[1])
+
+
+def main():
+    name = "quackword-test-" + secrets.token_hex(5)
+    ssh_port, http_port = port(), port()
+    env = dict(os.environ, WORDLE_OFFLINE="1", WORDLE_SSH_PORT=ssh_port,
+               WORDLE_WEB_PORT=http_port, WORDLE_SSH_BIND="127.0.0.1",
+               WORDLE_EDGE_NETWORK=name + "-edge", TERM="xterm-256color")
+    env.pop("COMPOSE_FILE", None)
+
+    def dc(*args, capture=False, prod=False):
+        file = "docker-compose.prod.yml" if prod else "compose.yaml"
+        return run("docker", "compose", "-f", file, "-p", name, *args, env=env, capture=capture)
+
+    cfg = json.loads(dc("config", "--format", "json", capture=True, prod=True))
+    web, ssh = cfg["services"]["web"], cfg["services"]["ssh"]
+    assert not web.get("ports")
+    assert set(web["networks"]) == {"edge"}
+    assert "wordle-web" in web["networks"]["edge"]["aliases"]
+    assert set(ssh["networks"]) == {"terminal"}
+    assert len(ssh["ports"]) == 1 and ssh["ports"][0]["target"] == 2222
+    assert {v["source"] for v in ssh["volumes"]} & {v["source"] for v in web["volumes"]} == {"puzzles"}
+
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        known, key = root / "known_hosts", root / "player"
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+        day = datetime.datetime.now(datetime.UTC).date().isoformat()
+        file = root / f"{day}.json"
+        file.write_text(json.dumps({"date": day, "offline": True, "solution": "apple"}))
+        file.chmod(0o644)
+        try:
+            dc("up", "--detach", "--no-build", "--wait", "--wait-timeout", "45")
+            ids = [dc("ps", "-q", role, capture=True).strip() for role in ["web", "ssh"]]
+            for cid in ids:
+                details = json.loads(run("docker", "inspect", cid, capture=True))[0]
+                host = details["HostConfig"]
+                assert details["Config"]["User"] == "10001:10001"
+                assert not host["Privileged"] and host["ReadonlyRootfs"]
+                assert "ALL" in host["CapDrop"]
+                assert any("no-new-privileges" in opt for opt in host["SecurityOpt"])
+                assert host["PidsLimit"] == 32 and host["Memory"] == 64 * 1024 * 1024
+                assert {m["Destination"] for m in details["Mounts"]} == {"/data", "/puzzles"}
+                assert details["State"]["Health"]["Status"] == "healthy"
+            run("docker", "cp", str(file), ids[0] + ":/puzzles/" + file.name)
+            public = dc("exec", "-T", "ssh", "/wordle-play", "host-key", capture=True)
+            known.write_text(f"[127.0.0.1]:{ssh_port} {public}")
+            cmd = ["ssh", "-F", "/dev/null", "-tt", "-p", ssh_port, "-i", str(key),
+                   "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                   "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}",
+                   "play@127.0.0.1"]
+            exercise(cmd, env)
+            origin = "http://localhost:" + http_port
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+            def api(path, body=None):
+                req = urllib.request.Request(origin + path, data=body, headers={
+                    "X-Quackword": "1", "Content-Type": "application/json", "Origin": origin
+                })
+                with opener.open(req, timeout=8) as response:
+                    return json.load(response)["view"]
+
+            first = api("/api/today")
+            assert not first["rows"] and first["offline"]
+            turn = json.dumps({"word": "apple", "row": 0, "date": day}).encode()
+            won = api("/api/guess", turn)
+            assert won["outcome"] == "won" and won["stats"]["played"] == 1
+            run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}}", *ids)
+            dc("up", "--detach", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "45")
+            exercise(cmd, env, resume=True)
+            assert api("/api/today") == won
+            print("Isolated services, persistence and resource controls passed")
+        finally:
+            # Only the randomly named project and its own disposable data.
+            dc("down", "--volumes", "--timeout", "8")
+
+
+if __name__ == "__main__":
+    main()

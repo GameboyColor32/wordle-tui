@@ -1,0 +1,69 @@
+# Shared hardening for both local and production Compose. This file is
+# referenced with extends, never started as an independent stack.
+x-runtime: &runtime
+  image: ${WORDLE_IMAGE:-quackword:local}
+  pull_policy: never
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 64m
+  memswap_limit: 64m
+  cpus: "0.50"
+  pids_limit: 32
+  ulimits:
+    core: 0
+    nofile:
+      soft: 256
+      hard: 256
+  logging:
+    driver: local
+    options:
+      max-size: "2m"
+      max-file: "3"
+  stop_grace_period: 8s
+
+x-health: &health
+  interval: 30s
+  timeout: 5s
+  start_period: 10s
+  retries: 3
+
+services:
+  web:
+    <<: *runtime
+    command: ["web"]
+    environment:
+      WORDLE_BIND: "0.0.0.0:8080"
+      WORDLE_OFFLINE: "${WORDLE_OFFLINE:-0}"
+      WORDLE_SSH_PORT: "${WORDLE_SSH_PORT:-2222}"
+    volumes:
+      - web-data:/data
+      - puzzles:/puzzles
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/wordle-play", "check-web"]
+  ssh:
+    <<: *runtime
+    command: ["ssh"]
+    environment:
+      WORDLE_BIND: "0.0.0.0:2222"
+      WORDLE_OFFLINE: "${WORDLE_OFFLINE:-0}"
+      WORDLE_MAX_SESSIONS: "${WORDLE_MAX_SESSIONS:-24}"
+    volumes:
+      - ssh-data:/data
+      - puzzles:/puzzles
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/wordle-play", "check-ssh"]
+  play:
+    <<: *runtime
+    command: ["play"]
+    stdin_open: true
+    tty: true
+    environment:
+      WORDLE_OFFLINE: "${WORDLE_OFFLINE:-0}"
+    volumes:
+      - local-data:/data
+      - puzzles:/puzzles

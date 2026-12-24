@@ -1,0 +1,32 @@
+name: quackword-dev
+services:
+  web:
+    extends: {file: deploy/runtime.yml, service: web}
+    build:
+      context: .
+      args:
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-2}
+    environment:
+      WORDLE_ORIGIN: "http://localhost:${WORDLE_WEB_PORT:-8080}"
+    ports:
+      - "127.0.0.1:${WORDLE_WEB_PORT:-8080}:8080"
+    networks: [browser]
+  ssh:
+    extends: {file: deploy/runtime.yml, service: ssh}
+    ports:
+      - "127.0.0.1:${WORDLE_SSH_PORT:-2222}:2222"
+    networks: [terminal]
+  play:
+    extends: {file: deploy/runtime.yml, service: play}
+    profiles: [interactive]
+    networks: [terminal]
+
+networks:
+  browser: {}
+  terminal: {}
+
+volumes:
+  web-data: {}
+  ssh-data: {}
+  local-data: {}
+  puzzles: {}

@@ -28,6 +28,7 @@ use wordle_core::Submission;
 
 use crate::{
     limit::Budget,
+    listener,
     service::{Player, Service},
 };
 use assets::Assets;
@@ -182,13 +183,10 @@ pub async fn serve(
     let listener = TcpListener::bind(address).await?;
     let slots = Arc::new(Semaphore::new(64));
     eprintln!("Web listening on {} for {origin}", listener.local_addr()?);
-    loop {
-        let (socket, _) = listener.accept().await?;
-        let Ok(permit) = slots.clone().try_acquire_owned() else {
-            continue;
-        };
+    listener::run(listener, move |socket, _, mut shutdown| {
+        let permit = slots.clone().try_acquire_owned().ok()?;
         let backend = TowerToHyperService::new(app.clone());
-        tokio::spawn(async move {
+        Some(async move {
             let _slot = permit;
             let connection = http1::Builder::new()
                 .timer(TokioTimer::new())
@@ -196,9 +194,17 @@ pub async fn serve(
                 .max_buf_size(16384)
                 .header_read_timeout(Duration::from_secs(8))
                 .serve_connection(TokioIo::new(socket), backend);
-            let _ = timeout(Duration::from_secs(45), connection).await;
-        });
-    }
+            tokio::pin!(connection);
+            tokio::select! {
+                _ = timeout(Duration::from_secs(45), &mut connection) => (),
+                _ = shutdown.changed() => {
+                    connection.as_mut().graceful_shutdown();
+                    let _ = timeout(Duration::from_secs(4), &mut connection).await;
+                }
+            }
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
