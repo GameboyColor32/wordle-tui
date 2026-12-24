@@ -131,11 +131,15 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key) -> Action {
+        let typing = matches!(key, Key::Letter(_)) && self.view.outcome == Outcome::Playing;
         match key {
             Key::Quit => return Action::Quit,
             Key::Escape if self.panel != Panel::Game => self.panel = Panel::Game,
             Key::Escape => return Action::Quit,
-            _ if self.revealing() || self.pending => (),
+            _ if self.pending => (),
+            // A typist starting the next row may finish the reveal early.
+            // Enter alone can never submit twice or skip the final result.
+            _ if self.revealing() && !typing => (),
             Key::Help => self.toggle(Panel::Help),
             Key::Stats => self.toggle(Panel::Stats),
             Key::Settings => self.toggle(Panel::Settings),

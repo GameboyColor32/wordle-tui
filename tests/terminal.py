@@ -21,7 +21,7 @@ import time
 import pyte
 
 
-def exercise(command, env, resume=False, shutdown=None):
+def exercise(command, env, resume=False, shutdown=None, on_turn=None):
     master, slave = pty.openpty()
     screen = pyte.Screen(80, 24)
     stream = pyte.ByteStream(screen)
@@ -86,6 +86,8 @@ def exercise(command, env, resume=False, shutdown=None):
             correct, present, absent, present_again, absent_again = colors
             assert len({correct, present, absent}) == 3 and "default" not in colors, colors
             assert present == present_again and absent == absent_again, colors
+            if on_turn:
+                on_turn()
             send(b"apple\r")
             expect("Solved in 2/6")
             send(b"\t")

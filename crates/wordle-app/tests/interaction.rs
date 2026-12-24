@@ -53,6 +53,47 @@ fn feedback_follows_the_flip_and_keys_never_downgrade() {
 }
 
 #[test]
+fn terminal_flips_compress_then_turn_edge_on_and_fast_typing_starts_the_next_row() {
+    let mut app = App::new(after(&[]));
+    type_word(&mut app, "alley");
+    app.key(Key::Enter);
+    app.apply(Update {
+        view: after(&["alley"]),
+        error: None,
+    });
+    let phase = |app: &App| {
+        let area = Rect::new(0, 0, 29, 18);
+        let mut buf = Buffer::empty(area);
+        Board {
+            app,
+            tile_width: 5,
+            tile_height: 3,
+            column_gap: 1,
+            row_gap: 0,
+        }
+        .render(area, &mut buf);
+        (
+            buf[(0, 0)].symbol().to_string(),
+            buf[(2, 1)].symbol().to_string(),
+        )
+    };
+    assert_eq!(phase(&app), ("╭".into(), "A".into()));
+    app.advance(100);
+    assert_eq!(phase(&app), (" ".into(), "A".into()));
+    app.advance(150);
+    assert_eq!(phase(&app), (" ".into(), "━".into()));
+    assert!(matches!(app.key(Key::Enter), Action::None));
+    assert!(app.revealing());
+    type_word(&mut app, "crane");
+    assert_eq!(app.tile(0, 4).state, Some(LetterState::Absent));
+    let Action::Submit(turn) = app.key(Key::Enter) else {
+        panic!("no submission")
+    };
+    assert_eq!(turn.word, "CRANE");
+    assert_eq!(turn.row, 1);
+}
+
+#[test]
 fn invalid_shakes_keep_the_draft_and_motion_can_be_disabled() {
     let mut app = App::new(after(&[]));
     type_word(&mut app, "ab");

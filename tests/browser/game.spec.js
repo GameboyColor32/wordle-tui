@@ -37,6 +37,7 @@ test("keyboard, feedback, win, stats and reload", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.locator(".tile[data-mark]")).toHaveCount(5);
   await expect(page.locator(".tile.active")).toHaveCount(5);
+  await expect(page.locator("#feedback")).toContainText("A correct, L present, L absent");
   const row = page.getByRole("row").first();
   await expect(row.getByRole("gridcell", { name: "L, present" })).toHaveCount(1);
   await expect(row.getByRole("gridcell", { name: "L, absent" })).toHaveCount(1);
@@ -45,6 +46,7 @@ test("keyboard, feedback, win, stats and reload", async ({ page }) => {
   await shot(page, "playing");
   await page.reload();
   await expect(page.locator(".tile[data-mark]")).toHaveCount(5);
+  await expect(page.locator("#feedback")).toContainText("Guess 1");
   await page.keyboard.type("apple");
   await page.keyboard.press("Enter");
   await expect(page.getByText(/Solved in 2/)).toBeVisible();
@@ -80,16 +82,32 @@ test("mobile touch targets, accessibility settings and help", async ({ page }) =
     await page.locator('button[data-key="' + key + '"]').click();
   }
   await expect(page.getByText(/Solved in 1/)).toBeVisible();
+  await expect(page.locator("#feedback")).toContainText("E correct");
   await shot(page, "phone-won");
-  for (const [width, height] of [[320,568], [375,667], [414,896], [768,1024], [1440,740]]) {
+  for (const [width, height] of [[320,568], [375,667], [414,896], [768,1024], [1440,740],
+                                  [568,320], [667,375], [844,390], [920,460]]) {
     await page.setViewportSize({width,height});
-    for (const selector of ["header","#board","#keyboard"]) {
+    if (width === 844) await shot(page, "landscape");
+    for (const selector of ["header","#board","#keyboard","#status"]) {
       const area = await page.locator(selector).boundingBox();
       expect(area.x).toBeGreaterThanOrEqual(0);
       expect(area.x + area.width).toBeLessThanOrEqual(width + 1);
+      expect(area.y).toBeGreaterThanOrEqual(0);
       expect(area.y + area.height).toBeLessThanOrEqual(height + 1);
     }
   }
+});
+
+test("a failed WebAssembly download offers a working retry", async ({page}) => {
+  await page.route("**/*.wasm", route => route.abort(), {times: 1});
+  await page.goto("/");
+  await expect(page.getByText("Could not load today’s puzzle.")).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".key")).toHaveCount(28);
+  await page.locator("#ssh").focus();
+  await page.keyboard.type("apple");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/Solved in 1/)).toBeVisible();
 });
 
 test("a lost response can be retried without losing a second turn", async ({page}) => {
@@ -105,6 +123,36 @@ test("a lost response can be retried without losing a second turn", async ({page
   await expect(page.locator(".tile[data-mark]")).toHaveCount(5);
   await page.reload();
   await expect(page.locator(".tile[data-mark]")).toHaveCount(5);
+});
+
+test("a stale tab refreshes without consuming a move and shares a spoiler-free score", async ({page, context}) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {writeText: async text => { window.copied = text; }}
+    });
+  });
+  await open(page);
+  const second = await context.newPage();
+  await open(second);
+  await page.keyboard.type("crane");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".tile[data-mark]")).toHaveCount(5);
+  await second.keyboard.type("apple");
+  await second.keyboard.press("Enter");
+  await expect(second.getByText("Board updated in another session")).toBeVisible();
+  await expect(second.locator(".tile[data-mark]")).toHaveCount(5);
+  await second.keyboard.type("apple");
+  await second.keyboard.press("Enter");
+  await expect(second.getByText(/Solved in 2/)).toBeVisible();
+  await second.locator("#share").click();
+  await expect(second.getByText("Score copied")).toBeVisible();
+  const score = await second.evaluate(() => window.copied);
+  expect(score.split("\n")).toHaveLength(3);
+  expect(score).toContain("2/6");
+  expect(score).toContain("🟩🟩🟩🟩🟩");
+  expect(score).not.toMatch(/apple|crane/i);
+  await page.reload();
+  await expect(page.getByText(/Solved in 2/)).toBeVisible();
 });
 
 test("six unsuccessful guesses reveal the answer and close the board", async ({page}) => {

@@ -98,8 +98,8 @@ fn draw_tile(buf: &mut Buffer, mut rect: Rect, tile: Tile, contrast: bool) {
     let mid_x = rect.x + rect.width / 2;
     let mid_y = rect.y + rect.height / 2;
     if !raster {
-        let inset = (100 - tile.scale) as u16 * (rect.height / 2) / 75;
-        if tile.scale < 34 {
+        const EDGE: u8 = 34;
+        if tile.scale < EDGE {
             buf.set_stringn(
                 rect.x,
                 mid_y,
@@ -109,6 +109,10 @@ fn draw_tile(buf: &mut Buffer, mut rect: Rect, tile: Tile, contrast: bool) {
             );
             return;
         }
+        // Use the entire visible range before the tile turns edge-on. This
+        // gives even a three-line terminal tile a distinct one-line phase.
+        let visible = u16::from(100 - EDGE);
+        let inset = (u16::from(100 - tile.scale) * (rect.height / 2) + visible / 2) / visible;
         if inset > 0 && rect.height > inset * 2 {
             rect.y += inset;
             rect.height -= inset * 2;

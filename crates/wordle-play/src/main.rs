@@ -31,7 +31,12 @@ async fn check(ssh: bool) -> Result<()> {
     } else {
         "127.0.0.1:8080"
     })?;
-    let mut socket = TcpStream::connect(("127.0.0.1", addr.port())).await?;
+    let peer = match addr.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    let mut socket = TcpStream::connect(SocketAddr::new(peer, addr.port())).await?;
     let expected = if ssh {
         "SSH-2.0-"
     } else {
@@ -56,7 +61,17 @@ async fn main() -> Result<()> {
         }
         "--help" | "-h" => {
             println!(
-                "Quackword - one daily puzzle, six guesses\n\nwordle-play [play|ssh|web|host-key|check-ssh|check-web|check-data]\n\nplay      Local Ratatui game (default)\nssh       Public-key game server on loopback port 2222\nweb       WebAssembly frontend on loopback port 8080\nhost-key  Print this server's public SSH host key"
+                "Quackword - one daily puzzle, six guesses
+
+wordle-play [command]
+
+play        Local Ratatui game (default)
+ssh         Public-key game server on loopback port 2222
+web         WebAssembly frontend on loopback port 8080
+host-key    Print the public SSH host key, creating the key if absent
+check-ssh   Probe the SSH banner and player database
+check-web   Probe the HTTP listener and player database
+check-data  Probe the existing player database"
             );
             return Ok(());
         }
@@ -77,7 +92,11 @@ async fn main() -> Result<()> {
     let puzzles = env::var_os("WORDLE_PUZZLE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data.join("puzzles"));
-    let offline = matches!(env::var("WORDLE_OFFLINE").as_deref(), Ok("1" | "true"));
+    let offline = match env::var("WORDLE_OFFLINE").as_deref() {
+        Ok("1" | "true") => true,
+        Ok("0" | "false") | Err(env::VarError::NotPresent) => false,
+        _ => bail!("WORDLE_OFFLINE must be 0, 1, false or true"),
+    };
     let service = Arc::new(Service::open(&data, &puzzles, offline)?);
     if command == "play" {
         return local::play(&service).await;

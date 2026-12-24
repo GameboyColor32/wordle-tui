@@ -1,5 +1,3 @@
-import init, { WebGame } from "/pkg/wordle_web.js";
-
 const byId = id => document.getElementById(id);
 const modal = byId("modal");
 const board = byId("board");
@@ -10,7 +8,7 @@ const dateFormat = new Intl.DateTimeFormat("en", {
   timeZone: "UTC", month: "short", day: "numeric", year: "numeric"
 });
 
-let game, previous, animation, wake, midnight, toastTimeout;
+let game, previous, animation, wake, midnight, toastTimeout, announced;
 const tiles = [], keys = [], bars = [];
 
 function element(tag, parent, className) {
@@ -118,6 +116,7 @@ function render() {
   const frame = JSON.parse(game.frame(performance.now()));
   if (!keys.length) buildKeyboard(frame.keys);
   if (previous?.date !== frame.date) {
+    byId("feedback").textContent = "";
     byId("number").textContent = (frame.offline ? "Offline #" : "Daily #") + frame.number;
     byId("number").classList.toggle("offline", frame.offline);
     byId("day").dateTime = frame.date;
@@ -150,9 +149,12 @@ function render() {
   }
   if (frame.panel !== previous?.panel) updatePanel(frame);
   if (previous?.share !== frame.share) byId("share").hidden = !frame.share;
-  if (frame.completed && frame.next === null && previous?.next != null) {
+  const result = frame.date + "/" + frame.completed;
+  if (frame.completed && frame.next === null && result !== announced) {
     const line = frame.tiles.slice(5 * (frame.completed - 1), 5 * frame.completed);
-    byId("feedback").textContent = line.map(face => face.text + " " + face.mark).join(", ");
+    byId("feedback").textContent = "Guess " + frame.completed + ". " +
+      line.map(face => face.text + " " + face.mark).join(", ");
+    announced = result;
   }
   previous = frame;
   if (frame.next != null) {
@@ -206,11 +208,10 @@ async function copy(text, success) {
 }
 
 document.addEventListener("click", event => {
-  const control = event.target.closest("button[data-key]");
-  if (control) {
-    if (event.detail > 0) control.blur();
-    press(control.dataset.key);
-  }
+  const control = event.target.closest("button");
+  if (!control) return;
+  if (event.detail > 0) control.blur();
+  if (control.dataset.key) press(control.dataset.key);
 });
 document.addEventListener("keydown", event => {
   if (!game || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
@@ -219,6 +220,9 @@ document.addEventListener("keydown", event => {
   if (!/^[a-zA-Z?/12]$/.test(event.key) &&
       !["Backspace", "Delete", "Enter", "Escape"].includes(event.key)) return;
   event.preventDefault();
+  if (!modal.open && /^[a-zA-Z]$/.test(event.key) && event.target instanceof HTMLButtonElement) {
+    event.target.blur();
+  }
   if (!event.repeat || event.key === "Backspace") press(event.key);
 });
 modal.addEventListener("cancel", event => {
@@ -241,9 +245,12 @@ async function start() {
   try { prefs = JSON.parse(localStorage.getItem("quackword.preferences")) ?? {}; } catch { /* defaults */ }
   const reduced = prefs.reduced ?? matchMedia("(prefers-reduced-motion: reduce)").matches;
   try {
-    const [response] = await Promise.all([
+    const [response, { WebGame }] = await Promise.all([
       fetch("/api/today", { headers, signal: AbortSignal.timeout(15000) }),
-      init()
+      import("/pkg/wordle_web.js").then(async module => {
+        await module.default();
+        return module;
+      })
     ]);
     if (!response.ok) throw new Error("Cannot load game");
     game = new WebGame(await response.text(), !!prefs.contrast, !!reduced);

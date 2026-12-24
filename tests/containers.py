@@ -3,6 +3,7 @@
 Run from the repo root. Set WORDLE_IMAGE to test a specific local image.
 Never attaches to a deployed project or the real edge network.
 """
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import http.cookiejar
 import json
@@ -12,6 +13,7 @@ import secrets
 import socket
 import subprocess
 import tempfile
+import threading
 import urllib.request
 
 from terminal import exercise
@@ -51,8 +53,10 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        known, key = root / "known_hosts", root / "player"
-        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+        known = root / "known_hosts"
+        keys = [root / f"player-{i}" for i in range(3)]
+        for key in keys:
+            run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
         day = datetime.datetime.now(datetime.UTC).date().isoformat()
         file = root / f"{day}.json"
         file.write_text(json.dumps({"date": day, "offline": True, "solution": "apple"}))
@@ -68,16 +72,31 @@ def main():
                 assert "ALL" in host["CapDrop"]
                 assert any("no-new-privileges" in opt for opt in host["SecurityOpt"])
                 assert host["PidsLimit"] == 32 and host["Memory"] == 64 * 1024 * 1024
+                assert host["NanoCpus"] == 500_000_000 and host["MemorySwap"] == host["Memory"]
+                assert host["LogConfig"]["Type"] == "local"
+                assert {limit["Name"]: limit["Hard"] for limit in host["Ulimits"]} == {"core": 0, "nofile": 256}
                 assert {m["Destination"] for m in details["Mounts"]} == {"/data", "/puzzles"}
                 assert details["State"]["Health"]["Status"] == "healthy"
             run("docker", "cp", str(file), ids[0] + ":/puzzles/" + file.name)
             public = dc("exec", "-T", "ssh", "/wordle-play", "host-key", capture=True)
             known.write_text(f"[127.0.0.1]:{ssh_port} {public}")
-            cmd = ["ssh", "-F", "/dev/null", "-tt", "-p", ssh_port, "-i", str(key),
-                   "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-                   "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}",
-                   "play@127.0.0.1"]
-            exercise(cmd, env)
+            def client(key):
+                return ["ssh", "-F", "/dev/null", "-tt", "-p", ssh_port, "-i", str(key),
+                        "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}",
+                        "play@127.0.0.1"]
+
+            def measure():
+                run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}}", *ids)
+
+            # All three keys must receive a fresh, independent board.
+            submitted = threading.Barrier(len(keys), action=measure, timeout=30)
+            print("Three connected players with one saved turn each", flush=True)
+            with ThreadPoolExecutor(max_workers=len(keys)) as executor:
+                games = [executor.submit(exercise, client(key), env, on_turn=submitted.wait) for key in keys]
+                for game in games:
+                    game.result()
+
             origin = "http://localhost:" + http_port
             opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -94,9 +113,10 @@ def main():
             turn = json.dumps({"word": "apple", "row": 0, "date": day}).encode()
             won = api("/api/guess", turn)
             assert won["outcome"] == "won" and won["stats"]["played"] == 1
-            run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}}", *ids)
+            print("Idle after SSH games and one web game", flush=True)
+            measure()
             dc("up", "--detach", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "45")
-            exercise(cmd, env, resume=True)
+            exercise(client(keys[0]), env, resume=True)
             assert api("/api/today") == won
             print("Isolated services, persistence and resource controls passed")
         finally:

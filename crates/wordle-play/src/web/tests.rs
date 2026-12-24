@@ -86,6 +86,61 @@ async fn hosts_origins_body_sizes_and_credentials_are_checked() {
 }
 
 #[tokio::test]
+async fn malformed_requests_leave_the_board_untouched() {
+    let (_dir, router) = app();
+    let first = router.clone().oneshot(get_today()).await.unwrap();
+    let cookie = first.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let view = read(first).await.view;
+    let valid = serde_json::json!({"word":"apple", "row":0, "date":view.date});
+    let mut missing_header = guess(&cookie, valid.to_string());
+    missing_header.headers_mut().remove("x-quackword");
+    let mut wrong_type = guess(&cookie, valid.to_string());
+    wrong_type
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+    let mut extra = valid.clone();
+    extra["stats"] = serde_json::json!({"played":999});
+    for (req, expected) in [
+        (missing_header, StatusCode::FORBIDDEN),
+        (wrong_type, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (guess(&cookie, extra.to_string()), StatusCode::BAD_REQUEST),
+        (guess(&cookie, "{".into()), StatusCode::BAD_REQUEST),
+        (
+            guess("invalid=abc", valid.to_string()),
+            StatusCode::UNAUTHORIZED,
+        ),
+    ] {
+        let response = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    let mut req = get_today();
+    req.headers_mut()
+        .insert(header::COOKIE, cookie.parse().unwrap());
+    assert_eq!(read(router.oneshot(req).await.unwrap()).await.view, view);
+}
+
+#[test]
+fn read_and_write_budgets_are_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = Arc::new(Service::open(dir.path(), dir.path(), true).unwrap());
+    let site = Site::parse("https://game.example").unwrap();
+    let web = Web::new(service, site, Assets::default(), 2222);
+    *web.writes.lock().unwrap() = Budget::new(1, 0.0);
+    let request = guess("", String::new());
+    let headers = request.headers();
+    assert!(web.allow(headers, true).is_ok());
+    assert_eq!(web.allow(headers, true), Err(StatusCode::TOO_MANY_REQUESTS));
+    assert!(web.allow(headers, false).is_ok());
+}
+
+#[tokio::test]
 async fn private_until_lost_persistent_and_isolated_between_sessions() {
     let (_dir, router) = app();
     let res = router.clone().oneshot(get_today()).await.unwrap();
