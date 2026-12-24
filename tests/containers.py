@@ -30,17 +30,35 @@ def port():
         return str(sock.getsockname()[1])
 
 
+def restore_volumes(dc, replacement, root):
+    """Rehearse the documented cold restore into a fresh, stopped project."""
+    dc("stop")
+    dc("create", "--no-build", project=replacement)
+    for role, directory in [("web", "data"), ("ssh", "data"), ("web", "puzzles")]:
+        source = dc("ps", "--all", "--quiet", role, capture=True).strip()
+        dest = dc("ps", "--all", "--quiet", role, capture=True, project=replacement).strip()
+        assert source and dest and source != dest
+        archive = root / f"{role}-{directory}.tar"
+        with archive.open("wb") as stream:
+            subprocess.run(["docker", "cp", "--archive", f"{source}:/{directory}/.", "-"],
+                           stdout=stream, timeout=20, check=True)
+        with archive.open("rb") as stream:
+            subprocess.run(["docker", "cp", "--archive", "-", f"{dest}:/{directory}/"],
+                           stdin=stream, timeout=20, check=True)
+    dc("up", "--detach", "--no-build", "--wait", "--wait-timeout", "45", project=replacement)
+
+
 def main():
     name = "quackword-test-" + secrets.token_hex(5)
     ssh_port, http_port = port(), port()
-    env = dict(os.environ, WORDLE_OFFLINE="1", WORDLE_SSH_PORT=ssh_port,
+    env = dict(os.environ, WORDLE_OFFLINE="1", WORDLE_MAX_SESSIONS="24", WORDLE_SSH_PORT=ssh_port,
                WORDLE_WEB_PORT=http_port, WORDLE_SSH_BIND="127.0.0.1",
                WORDLE_EDGE_NETWORK=name + "-edge", TERM="xterm-256color")
     env.pop("COMPOSE_FILE", None)
 
-    def dc(*args, capture=False, prod=False):
+    def dc(*args, capture=False, prod=False, project=name):
         file = "docker-compose.prod.yml" if prod else "compose.yaml"
-        return run("docker", "compose", "-f", file, "-p", name, *args, env=env, capture=capture)
+        return run("docker", "compose", "-f", file, "-p", project, *args, env=env, capture=capture)
 
     cfg = json.loads(dc("config", "--format", "json", capture=True, prod=True))
     web, ssh = cfg["services"]["web"], cfg["services"]["ssh"]
@@ -123,10 +141,18 @@ def main():
             dc("up", "--detach", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "45")
             exercise(client(keys[0]), env, resume=True)
             assert api("/api/today") == won
-            print("Isolated services, persistence and resource controls passed")
+            replacement = name + "-restore"
+            try:
+                restore_volumes(dc, replacement, root)
+                exercise(client(keys[1]), env, resume=True)
+                assert api("/api/today") == won
+            finally:
+                dc("down", "--volumes", "--timeout", "8", project=replacement)
+            print("Isolated services, resource controls, persistence and cold restore passed")
         finally:
             # Only the randomly named project and its own disposable data.
-            dc("down", "--volumes", "--timeout", "8")
+            # Include play so Compose also cleans up its profile-only volume.
+            dc("--profile", "interactive", "down", "--volumes", "--timeout", "8")
 
 
 if __name__ == "__main__":
